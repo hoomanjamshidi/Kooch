@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       کوچ
  * Description:       کل سایت را در یک فایل زیپ و یک اینستالر می‌گذارد تا روی دامنه و هاست تازه، با همهٔ اطلاعات و نشانی‌های درست بالا بیاید.
- * Version:           1.2.0
+ * Version:           1.2.1
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Hooman Jamshidi
@@ -15,7 +15,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'KOOCH_VERSION', '1.2.0' );
+define( 'KOOCH_VERSION', '1.2.1' );
 define( 'KOOCH_FILE', __FILE__ );
 define( 'KOOCH_DIR', plugin_dir_path( __FILE__ ) );
 define( 'KOOCH_URL', plugin_dir_url( __FILE__ ) );

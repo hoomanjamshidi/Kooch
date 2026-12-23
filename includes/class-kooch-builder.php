@@ -28,9 +28,10 @@ class Kooch_Builder {
 	public const CRON = 'kooch_expire';
 
 	/**
-	 * Files and folders of the site root that belong to the host, or are backups.
+	 * Files and folders of the site root that belong to the host, are backups, or are left over from an installer
+	 * («kooch-….php» is its progress file and holds the database login of this host).
 	 */
-	private const ROOT = '#^(?:wp-config\.php|\.htaccess|\.user\.ini|php\.ini|installer[^/]*\.php|\.well-known|cgi-bin|\.maintenance|[^/]+\.(?:zip|gz|tar|tgz|rar|7z|sql|wpress|jpa|daf))$#i';
+	private const ROOT = '#^(?:wp-config\.php|\.htaccess|\.user\.ini|php\.ini|installer[^/]*\.php|kooch-[0-9a-f]{16}\.php(?:\.lock|\.tmp)?|\.well-known|cgi-bin|\.maintenance|[^/]+\.(?:zip|gz|tar|tgz|rar|7z|sql|wpress|jpa|daf))$#i';
 
 	/**
 	 * Caches, logs, backups and files other plugins make again by themselves.

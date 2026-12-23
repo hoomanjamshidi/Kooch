@@ -94,12 +94,13 @@ class Kooch_Admin {
 		if ( ! current_user_can( self::CAP ) ) {
 			wp_send_json_error( __( 'اجازهٔ این کار را ندارید.', 'kooch' ), 403 );
 		}
-		$blockers = Kooch_Site::blockers();
+		$do = isset( $_POST['do'] ) ? sanitize_key( $_POST['do'] ) : '';
+		$id = isset( $_POST['id'] ) ? sanitize_key( $_POST['id'] ) : '';
+		// Only packing needs what the blockers are about. A closed site must open again whatever is wrong with the host.
+		$blockers = in_array( $do, array( 'create', 'confirm', 'step' ), true ) ? Kooch_Site::blockers() : array();
 		if ( $blockers ) {
 			wp_send_json_error( $blockers[0], 409 );
 		}
-		$do = isset( $_POST['do'] ) ? sanitize_key( $_POST['do'] ) : '';
-		$id = isset( $_POST['id'] ) ? sanitize_key( $_POST['id'] ) : '';
 		try {
 			switch ( $do ) {
 				case 'create':
