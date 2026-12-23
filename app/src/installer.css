@@ -1,0 +1,25 @@
+/* Installer: the scene fills the width of the page. */
+html { background: var(--kc-bg, #eef3fd); }
+body { margin: 0; }
+#kooch .kc-scene { border-radius: 0; height: 430px; }
+#kooch .kc-page { max-width: 1000px; padding: 0 20px 64px; }
+#kooch .kc-code { display: grid; gap: 14px; padding: 6px 0; }
+#kooch .kc-card > .kc-btn.is-plain { margin-top: 10px; padding: 0; }
+#kooch .kc-again { margin-top: 20px; text-align: center; }
+#kooch .kc-again .kc-sure { text-align: start; }
+#kooch .kc-code h2 { margin: 0; }
+#kooch .kc-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 20px; margin: 18px 0 24px; }
+#kooch form > .kc-btn { margin-top: 24px; }
+#kooch .kc-checks { margin-top: 18px; padding: 20px 22px; border-radius: 20px; background: var(--kc-bg); }
+#kooch .kc-checks .kc-tasks { grid-template-columns: 1fr 1fr; gap: 18px 28px; }
+#kooch .kc-fields + .kc-acts { margin-top: 0; }
+#kooch .kc-clean { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+#kooch .kc-clean h2, #kooch .kc-clean p { margin: 0; }
+#kooch .kc-good { display: inline-flex; align-items: center; gap: 8px; color: var(--kc-ok); }
+
+@media (max-width: 720px) {
+  #kooch .kc-scene { height: 400px; }
+  #kooch .kc-fields, #kooch .kc-checks .kc-tasks { grid-template-columns: 1fr; }
+  #kooch .kc-checks { padding: 18px 16px; }
+  #kooch .kc-clean { display: grid; }
+}

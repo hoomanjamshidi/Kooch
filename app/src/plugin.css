@@ -1,0 +1,31 @@
+/* Screen in wp-admin. */
+.toplevel_page_kooch #wpwrap { background: #eef3fd; }
+.toplevel_page_kooch #wpcontent { padding: 0; }
+.toplevel_page_kooch #wpfooter { display: none; }
+#kooch { padding: 20px; }
+#kooch .kc-page { max-width: 1080px; }
+#kooch .kc-files { display: flex; flex-wrap: wrap; gap: 12px; }
+#kooch .kc-stub-code { display: grid; justify-items: center; gap: 4px; }
+#kooch .kc-stub-code strong { font-size: 19px; font-weight: 800; line-height: 1.6; white-space: nowrap; }
+#kooch .kc-stub-code .kc-barcode { margin-top: 10px; }
+#kooch .kc-old { margin-top: 40px; }
+#kooch .kc-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px 28px; margin-top: 10px; padding: 14px 20px; border-radius: 18px; background: var(--kc-card); }
+#kooch .kc-row b, #kooch .kc-row small { display: block; }
+#kooch .kc-row small { color: var(--kc-muted); font-size: 13px; }
+#kooch .kc-row-code { display: flex; align-items: center; gap: 10px; }
+#kooch .kc-row-code b { font-size: 15px; }
+#kooch .kc-closing { margin-top: 40px; }
+#kooch .kc-closing .kc-quiet { margin-bottom: 18px; }
+#kooch .kc-row-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 268px; }
+#kooch .kc-row .kc-btn { min-height: 40px; padding: 0 16px; font-size: 14px; }
+#kooch .kc-always { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--kc-ok-soft); color: #075e44; font-weight: 600; }
+#kooch .kc-always .kc-ico { margin-top: 3px; }
+#kooch .kc-bar { position: sticky; bottom: 16px; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; padding: 12px 24px 12px 12px; border-radius: 999px; background: var(--kc-ink); color: #dfe7fd; box-shadow: 0 18px 40px -18px rgba(20, 32, 74, .7); }
+#kooch .kc-bar b { color: #fff; }
+
+@media (max-width: 782px) {
+  #kooch { padding: 10px; }
+  #kooch .kc-row { grid-template-columns: 1fr; }
+  #kooch .kc-row-acts { justify-content: flex-start; }
+  #kooch .kc-bar { padding-inline-start: 20px; border-radius: 24px; font-size: 14px; }
+}

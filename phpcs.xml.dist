@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<ruleset name="Kooch">
+	<description>WordPress Coding Standards for Kooch..</description>
+	<file>kooch.php</file>
+	<file>uninstall.php</file>
+	<file>includes</file>
+	<file>shared</file>
+	<file>installer</file>
+	<arg name="extensions" value="php"/>
+	<arg value="sp"/>
+	<config name="testVersion" value="7.4-"/>
+	<config name="minimum_wp_version" value="6.0"/>
+	<rule ref="WordPress-Extra"/>
+	<rule ref="WordPress-Docs"/>
+	<rule ref="PHPCompatibilityWP"/>
+	<rule ref="WordPress.WP.I18n">
+		<properties>
+			<property name="text_domain" type="array"><element value="kooch"/></property>
+		</properties>
+	</rule>
+	<rule ref="WordPress.NamingConventions.PrefixAllGlobals">
+		<properties>
+			<property name="prefixes" type="array"><element value="kooch"/></property>
+		</properties>
+	</rule>
+	<!-- Archives and resumable work need file handles; WP_Filesystem has none. The ZIP file holds three small classes that belong together. -->
+	<rule ref="WordPress.WP.AlternativeFunctions"><exclude-pattern>shared/*</exclude-pattern><exclude-pattern>installer/*</exclude-pattern></rule>
+	<rule ref="Generic.Files.OneObjectStructurePerFile"><exclude-pattern>shared/class-kooch-zip.php</exclude-pattern></rule>
+	<rule ref="WordPress.Files.FileName.InvalidClassFileName"><exclude-pattern>shared/class-kooch-zip.php</exclude-pattern></rule>
+	<!-- The installer runs before WordPress exists: no nonces (a key instead), no wp_* helpers, plain mysqli, plain texts. -->
+	<rule ref="WordPress.Security"><exclude-pattern>installer/*</exclude-pattern><exclude-pattern>shared/*</exclude-pattern></rule>
+	<rule ref="WordPress.DB"><exclude-pattern>installer/*</exclude-pattern></rule>
+</ruleset>
