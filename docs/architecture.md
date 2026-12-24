@@ -5,7 +5,7 @@ Kooch packs a WordPress site into one ZIP and one installer file, and puts it ba
 ## What moves
 Everything under the site root (core, all plugins and themes, mu-plugins, uploads) and every table of the site's prefix, with ids, passwords and orders unchanged. The new `wp-config.php` keeps the old security keys (some plugins encrypt with them, Rank Math for one), the table prefix and the site's own constants.
 
-Left behind, and listed by name on the scan screen before the package is made: caches, logs, backups of other plugins, `object-cache.php` / `advanced-cache.php`, archives in the site root, `wp-config.php` and `.htaccess` (both are written new). Also transients, guest carts (`woocommerce_sessions`) and cache tables. `.htaccess`: blocks a theme or plugin has written («# BEGIN name», only `<IfModule>` rules, nothing tied to the host) travel; everything else is shown at the end. If the new site does not open, the installer takes the rules out again.
+Left behind, and listed by name on the scan screen before the package is made: caches, logs, backups of other plugins, the working folder of Enteghalino, `object-cache.php` / `advanced-cache.php`, archives in the site root, `wp-config.php` and `.htaccess` (both are written new). Also transients, guest carts (`woocommerce_sessions`) and cache tables. `.htaccess`: blocks a theme or plugin has written («# BEGIN name», only `<IfModule>` rules, nothing tied to the host) travel; everything else is shown at the end. If the new site does not open, the installer takes the rules out again.
 
 Cache, security, login and SSL plugins arrive switched off (`Kooch_Site::RISKY`, plus any plugin named in a cache drop-in; filter `kooch_switch_off( string $why, string $file )`). Their files and settings are kept.
 
@@ -61,7 +61,7 @@ Single sites only (no multisite), standard `wp-content` place, files up to 4 GB 
 
 ## Stages of the installer
 1. Checks of the host, one by one. Anything red stops here.
-2. The database login is tried: connect, make a table, write and read Persian text, look for old tables.
+2. The database is made by the installer, or an existing one is taken. The login is tried: connect, make a table, write and read Persian text, list what is in it. If it is not empty, the owner sees the names and agrees before everything in it is deleted.
 3. Database → files → settings. «Start over» undoes exactly this: the tables of the prefix, `wp-content`, `wp-includes`, `wp-admin`, files that are in the archive, and the host's own `.htaccess` and welcome page come back.
 4. A few pages are opened as a visitor would open them. Automatic updates wait until the installer files are deleted.
 

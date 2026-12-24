@@ -34,7 +34,8 @@ class Kooch_Import {
 	/**
 	 * Connect.
 	 *
-	 * @param array{host: string, name: string, user: string, pass: string} $login Login.
+	 * @param array{host: string, name: string, user: string, pass: string} $login Login. Without a name no database
+	 *                                                                             is chosen, to make one.
 	 * @throws RuntimeException With a message the owner can act on.
 	 */
 	public function __construct( array $login ) {
@@ -58,6 +59,64 @@ class Kooch_Import {
 		} catch ( mysqli_sql_exception $e ) {
 			throw new RuntimeException( self::explain( $e ), (int) $e->getCode() );
 		}
+	}
+
+	/**
+	 * Make a database.
+	 *
+	 * @param string $name Name.
+	 * @throws RuntimeException When it exists or this user may not make one.
+	 */
+	public function create( $name ) {
+		try {
+			$this->db->query( 'CREATE DATABASE ' . self::name( $name ) . ' CHARACTER SET utf8mb4' );
+		} catch ( mysqli_sql_exception $e ) {
+			$code  = (int) $e->getCode();
+			$panel = 'این کاربر اجازهٔ ساخت پایگاه داده با این نام را ندارد؛ بیشتر هاست‌های اشتراکی آن را فقط در پنل می‌سازند. در پنل هاست بسازید و بعد «استفاده از پایگاه دادهٔ موجود» را انتخاب کنید.';
+			$known = array(
+				1007 => 'پایگاه داده‌ای با این نام از قبل هست. نام دیگری بنویسید، یا «استفاده از پایگاه دادهٔ موجود» را انتخاب کنید.',
+				1044 => $panel,
+				1227 => $panel,
+			);
+			throw new RuntimeException( isset( $known[ $code ] ) ? $known[ $code ] : self::explain( $e ), $code );
+		}
+	}
+
+	/**
+	 * Everything in the database, whoever made it.
+	 *
+	 * @return array<string, string> Name => kind («BASE TABLE», «VIEW» …), sorted by name.
+	 */
+	public function contents() {
+		$out    = array();
+		$result = $this->db->query( 'SHOW FULL TABLES' );
+		while ( $row = $result->fetch_row() ) { // phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition -- the usual fetch loop.
+			$out[ (string) $row[0] ] = (string) $row[1];
+		}
+		ksort( $out, SORT_STRING );
+		return $out;
+	}
+
+	/**
+	 * Addresses of the WordPress sites that live in this database, so nobody empties the wrong one.
+	 *
+	 * @param array<string, string> $contents What contents() gave.
+	 * @return string[]
+	 */
+	public function sites( array $contents ) {
+		$out = array();
+		foreach ( array_keys( $contents ) as $table ) {
+			$table = (string) $table;
+			if ( 'options' !== substr( $table, -7 ) ) {
+				continue;
+			}
+			try {
+				$out[] = (string) $this->value( 'SELECT option_value FROM ' . self::name( $table ) . " WHERE option_name = 'siteurl' LIMIT 1" );
+			} catch ( mysqli_sql_exception $e ) {
+				continue; // Another program's table with that name.
+			}
+		}
+		return array_values( array_unique( array_filter( $out ) ) );
 	}
 
 	/**
@@ -89,9 +148,10 @@ class Kooch_Import {
 	 * Whether this login can do what the installation needs, as rows of the screen: status, title, text.
 	 *
 	 * @param string $prefix Prefix of the site's tables.
+	 * @param int    $count  Tables that are in the database.
 	 * @return array<int, string[]>
 	 */
-	public function checks( $prefix ) {
+	public function checks( $prefix, $count ) {
 		$out  = array( array( 'ok', 'اتصال', 'برقرار شد؛ سرور ' . $this->server() . ' است.' ) );
 		$name = self::name( $prefix . 'kooch_check' );
 		try {
@@ -104,8 +164,7 @@ class Kooch_Import {
 		} catch ( mysqli_sql_exception $e ) {
 			$out[] = array( 'bad', 'ساخت جدول و نوشتن', self::explain( $e ) );
 		}
-		$count = count( $this->tables( $prefix ) );
-		$out[] = $count ? array( 'warn', 'خالی بودن', Kooch_Util::fa( $count ) . ' جدول از یک وردپرس قبلی در آن هست.' ) : array( 'ok', 'خالی بودن', 'جدولی از وردپرس دیگر در آن نیست.' );
+		$out[] = $count ? array( 'warn', 'خالی بودن', Kooch_Util::fa( $count ) . ' جدول در آن هست. پایین همین صفحه نامشان را ببینید و پاک شدنشان را تأیید کنید.' ) : array( 'ok', 'خالی بودن', 'خالی و آماده است.' );
 		$most  = (int) $this->value( 'SELECT @@max_allowed_packet' );
 		if ( $most < 8388608 ) {
 			$out[] = array( 'warn', 'اندازهٔ هر ردیف', 'سقف این سرور ' . Kooch_Util::size( $most ) . ' است. اگر ردیفی بزرگ‌تر باشد، در پایان نامش را می‌بینید.' );
@@ -114,16 +173,19 @@ class Kooch_Import {
 	}
 
 	/**
-	 * Drop the tables of a prefix and make the table that remembers the position. It is changed in the same
-	 * transaction as the rows, so a killed step can neither lose nor repeat a part.
+	 * Empty the database and make the table that remembers the position. It is changed in the same transaction as
+	 * the rows, so a killed step can neither lose nor repeat a part.
 	 *
-	 * @param string $prefix Prefix.
-	 * @param int    $at     First position.
+	 * @param string                $prefix   Prefix.
+	 * @param int                   $at       First position.
+	 * @param array<string, string> $contents What the owner has agreed to lose, as contents() gives it.
 	 * @throws RuntimeException When the user may not make tables.
 	 */
-	public function begin( $prefix, $at ) {
+	public function begin( $prefix, $at, array $contents ) {
 		try {
-			$this->drop( $prefix );
+			foreach ( $contents as $name => $kind ) {
+				$this->db->query( ( 'VIEW' === $kind ? 'DROP VIEW IF EXISTS ' : 'DROP TABLE IF EXISTS ' ) . self::name( (string) $name ) );
+			}
 			$this->db->query( 'CREATE TABLE ' . self::name( $prefix . 'kooch_position' ) . ' (at_byte BIGINT NOT NULL) ENGINE=InnoDB' );
 			$this->db->query( 'INSERT INTO ' . self::name( $prefix . 'kooch_position' ) . ' VALUES (' . (int) $at . ')' );
 		} catch ( mysqli_sql_exception $e ) {

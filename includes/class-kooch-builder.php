@@ -34,9 +34,10 @@ class Kooch_Builder {
 	private const ROOT = '#^(?:wp-config\.php|\.htaccess|\.user\.ini|php\.ini|installer[^/]*\.php|kooch-[0-9a-f]{16}\.php(?:\.lock|\.tmp)?|\.well-known|cgi-bin|\.maintenance|[^/]+\.(?:zip|gz|tar|tgz|rar|7z|sql|wpress|jpa|daf))$#i';
 
 	/**
-	 * Caches, logs, backups and files other plugins make again by themselves.
+	 * Caches, logs, backups and files other plugins make again by themselves. «uploads/enteghalino» is what Enteghalino
+	 * has imported or exported: raw customer data and a second copy of the media.
 	 */
-	private const CONTENT = '#^wp-content/(?:cache|upgrade|upgrade-temp-backup|litespeed|wflogs|wp-rocket-config|ai1wm-backups|updraft|backups-dup-(?:lite|pro)|wpvividbackups|backup[^/]*|debug\.log|(?:object|advanced)-cache\.php|plugins/kooch|uploads/(?:wc-logs|cache|kooch-[0-9a-f]+))$#i';
+	private const CONTENT = '#^wp-content/(?:cache|upgrade|upgrade-temp-backup|litespeed|wflogs|wp-rocket-config|ai1wm-backups|updraft|backups-dup-(?:lite|pro)|wpvividbackups|backup[^/]*|debug\.log|(?:object|advanced)-cache\.php|plugins/kooch|uploads/(?:wc-logs|cache|enteghalino|kooch-[0-9a-f]+))$#i';
 
 	/**
 	 * Left out wherever they are.

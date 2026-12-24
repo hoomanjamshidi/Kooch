@@ -265,17 +265,72 @@ class Kooch_Setup {
 	}
 
 	/**
-	 * Try the database login.
+	 * Try the database login; before that make the database, when the owner has asked for a new one.
 	 *
-	 * @return array{checks: array<int, string[]>, tables: int}
+	 * @return array{checks: array<int, string[]>, tables: string[], sites: string[], own: bool, seal: string}
 	 */
 	private function database() {
-		$db   = new Kooch_Import( $this->login() );
-		$site = $this->manifest( $this->zip() );
+		$login = $this->login();
+		$site  = $this->manifest( $this->zip() );
+		if ( ! empty( $_POST['make'] ) ) {
+			$this->make( $login );
+		}
+		$db       = new Kooch_Import( $login );
+		$contents = $db->contents();
+		$sites    = $db->sites( $contents );
 		return array(
-			'checks' => $db->checks( $site['prefix'] ),
-			'tables' => count( $db->tables( $site['prefix'] ) ),
+			'checks' => $db->checks( $site['prefix'], count( $contents ) ),
+			'tables' => array_map( 'strval', array_keys( $contents ) ),
+			'sites'  => $sites,
+			'own'    => (bool) array_intersect( array_map( array( __CLASS__, 'bare' ), $sites ), array_map( array( __CLASS__, 'bare' ), $site['urls'] ) ),
+			'seal'   => self::seal( $contents ),
 		);
+	}
+
+	/**
+	 * Make the database. One that this installer has made already is taken as it is, so the button can be pressed
+	 * again and «start over» comes back to it.
+	 *
+	 * @param array{host: string, name: string, user: string, pass: string} $login Login.
+	 * @throws RuntimeException When the name does not fit or the server refuses.
+	 */
+	private function make( array $login ) {
+		if ( ! preg_match( '/^[A-Za-z0-9_$-]{1,64}$/D', $login['name'] ) ) {
+			throw new RuntimeException( 'نام پایگاه داده فقط می‌تواند حروف انگلیسی، عدد، «_» و «-» داشته باشد و حداکثر ۶۴ نویسه است.' );
+		}
+		$mine   = $login['host'] . '/' . $login['name'];
+		$server = new Kooch_Import( array( 'name' => '' ) + $login );
+		try {
+			$server->create( $login['name'] );
+		} catch ( RuntimeException $e ) {
+			if ( 1007 === $e->getCode() && isset( $this->state['made'] ) && $mine === $this->state['made'] ) {
+				return;
+			}
+			throw $e;
+		}
+		$this->state['made'] = $mine;
+		$this->save();
+	}
+
+	/**
+	 * Fingerprint of the tables the owner has seen. It comes back with «start», so nothing is deleted that was not
+	 * on the list.
+	 *
+	 * @param array<string, string> $contents What Kooch_Import::contents() gave.
+	 * @return string
+	 */
+	private static function seal( array $contents ) {
+		return $contents ? hash( 'sha256', (string) json_encode( $contents ) ) : '';
+	}
+
+	/**
+	 * Address without scheme, «www.» and last slash, to compare two of them.
+	 *
+	 * @param string $url Address.
+	 * @return string
+	 */
+	private static function bare( $url ) {
+		return rtrim( (string) preg_replace( '#^https?://(?:www\.)?#', '', strtolower( $url ) ), '/' );
 	}
 
 	/**
@@ -297,19 +352,21 @@ class Kooch_Setup {
 		if ( ! preg_match( '#^https?://[^\s/?\#"\'<>]+(?:/[^\s?\#"\'<>]*)?$#', $url ) ) {
 			throw new RuntimeException( 'نشانی تازهٔ سایت درست نیست. نمونه: https://example.com' );
 		}
-		$login = $this->login();
-		$db    = new Kooch_Import( $login );
-		$zip   = $this->zip();
-		$site  = $this->manifest( $zip );
-		if ( $db->tables( $site['prefix'] ) && empty( $_POST['drop'] ) ) {
-			throw new RuntimeException( 'این پایگاه داده خالی نیست. پاک شدن جدول‌های قبلی را تأیید کنید یا پایگاه دادهٔ دیگری بسازید.', 409 );
+		$login    = $this->login();
+		$db       = new Kooch_Import( $login );
+		$zip      = $this->zip();
+		$site     = $this->manifest( $zip );
+		$contents = $db->contents();
+		if ( $contents && ! hash_equals( self::seal( $contents ), isset( $_POST['drop'] ) ? (string) $_POST['drop'] : '' ) ) {
+			throw new RuntimeException( 'این پایگاه داده خالی نیست، یا جدول‌هایش بعد از بررسی عوض شده‌اند. «دوباره بررسی کن» را بزنید و پاک شدن جدول‌ها را تأیید کنید.', 409 );
 		}
 		$rules = $this->dir . '/.htaccess';
 		$this->write( 'wp-config.php', $this->door( $site['name'] ) );
-		$db->begin( $site['prefix'], $zip->start );
+		$db->begin( $site['prefix'], $zip->start, $contents );
 		$this->state = array(
 			'phase'   => 'database',
 			'login'   => $login,
+			'make'    => ! empty( $_POST['make'] ),
 			'url'     => $url,
 			'emails'  => ! empty( $_POST['emails'] ),
 			'visible' => ! empty( $_POST['visible'] ),
@@ -529,7 +586,7 @@ class Kooch_Setup {
 
 	/**
 	 * Start over: take away everything this installer has made, and only that. The folder held no WordPress and
-	 * the database no tables of this prefix when it began, so WordPress' three folders and those tables are its
+	 * the database nothing at all when it began, so WordPress' three folders and those tables are its
 	 * own; from the site root only files that are in the archive go. The archive and the installer stay.
 	 *
 	 * @return array<string, mixed> «done» false: ask again.
@@ -582,7 +639,9 @@ class Kooch_Setup {
 			'tries' => 0,
 			'last'  => 0,
 			'key'   => $this->state['key'],
+			'made'  => isset( $this->state['made'] ) ? $this->state['made'] : '',
 			'form'  => array(
+				'make' => ! empty( $this->state['make'] ),
 				'name' => $this->state['login']['name'],
 				'user' => $this->state['login']['user'],
 				'host' => $this->state['login']['host'],
@@ -899,7 +958,8 @@ PHP;
 	 * A must-use plugin that reminds the owner of the installer files, and deletes them after a day. The
 	 * archive holds the whole database; it must not stay on a public host because a tab was closed. While it is
 	 * there it also holds back automatic updates: the owner checks the same site that was packed, not one that
-	 * WordPress has changed in its first minute.
+	 * WordPress has changed in its first minute. On the first visit it lets Rank Math make tables that the old
+	 * site did not have.
 	 */
 	private function guard() {
 		$files = var_export( array( basename( $this->self ), $this->config['file'], basename( $this->state_file() ), basename( $this->state_file() ) . '.lock' ), true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions -- code for the file.
@@ -914,6 +974,25 @@ PHP;
 defined( 'ABSPATH' ) || exit;
 
 add_filter( 'automatic_updater_disabled', '__return_true' );
+
+// Rank Math makes its tables when a part of it is switched on by hand, not when its settings were imported.
+// Such a site brings no tables, and every page logs a database error. Its own function adds only what is missing.
+add_action(
+	'init',
+	static function () {
+		\$parts = get_option( 'rank_math_modules' );
+		if ( ! is_array( \$parts ) || ! is_callable( array( 'RankMath\\Installer', 'create_tables' ) ) ) {
+			return;
+		}
+		global \$wpdb;
+		foreach ( array( '404-monitor' => 'rank_math_404_logs', 'redirections' => 'rank_math_redirections', 'link-counter' => 'rank_math_internal_links' ) as \$part => \$table ) {
+			if ( in_array( \$part, \$parts, true ) && ! \$wpdb->get_var( \$wpdb->prepare( 'SHOW TABLES LIKE %s', \$wpdb->esc_like( \$wpdb->prefix . \$table ) ) ) ) {
+				RankMath\\Installer::create_tables( array( \$part ) );
+			}
+		}
+	},
+	1
+);
 
 add_action(
 	'admin_init',

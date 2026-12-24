@@ -54,7 +54,16 @@ interface Look {
   site: Site | null;
   checks: Check[];
   report?: Report;
-  form: { name: string; user: string; host: string; url: string } | null;
+  form: { make: boolean; name: string; user: string; host: string; url: string } | null;
+}
+
+/** What is in the database that was tried. «seal» stands for exactly these tables: «start» deletes nothing else. */
+interface Found {
+  checks: Check[];
+  tables: string[];
+  sites: string[];
+  own: boolean; // One of the sites is the one that was packed.
+  seal: string;
 }
 
 type Phase = "new" | "database" | "files" | "settings" | "done" | "reset";
@@ -192,7 +201,7 @@ function App() {
             <>
               <Steps names={[...(locked ? ["رمز"] : []), "پیش‌نیازها", "پایگاه داده", "جابه‌جایی", "پایان"]} now={locked ? now : Math.max(0, now - 1)} />
               <h1>{report ? "به خانهٔ تازه رسید" : checked ? "سایت کجا بنشیند؟" : look ? "اول پیش‌نیازها را ببینیم" : "به خانهٔ تازه خوش آمدید"}</h1>
-              <p>{report ? `${report.name} با همهٔ اطلاعاتش روی دامنهٔ تازه است.` : checked ? "مشخصات پایگاه داده و نشانی تازهٔ سایت را بدهید. اتصال پیش از شروع بررسی می‌شود." : look ? "هاست مورد به مورد بررسی شد. چیزی که ایراد داشته باشد، همین‌جا راه درست کردنش را می‌بینید." : "این اینستالر سایت شما را از فایل زیپ کنارش بیرون می‌آورد و روی همین دامنه بالا می‌برد."}</p>
+              <p>{report ? `${report.name} با همهٔ اطلاعاتش روی دامنهٔ تازه است.` : checked ? "پایگاه داده و نشانی تازهٔ سایت را مشخص کنید. اتصال پیش از شروع بررسی می‌شود." : look ? "هاست مورد به مورد بررسی شد. چیزی که ایراد داشته باشد، همین‌جا راه درست کردنش را می‌بینید." : "این اینستالر سایت شما را از فایل زیپ کنارش بیرون می‌آورد و روی همین دامنه بالا می‌برد."}</p>
             </>
           )}
         </Scene>
@@ -267,25 +276,27 @@ function Checks({ look, again, next }: { look: Look; again: () => Promise<unknow
 
 /** Second stage: the database is tried first; the address and the start come after it answers. */
 function Prepare({ look, back, started }: { look: Look; back: () => void; started: (first: Step) => void }) {
-  const [form, setForm] = useState({ name: "", user: "", pass: "", host: "localhost", url: look.url, ...look.form });
+  const [form, setForm] = useState({ name: look.form?.name ?? "", user: look.form?.user ?? "", pass: "", host: look.form?.host ?? "localhost", url: look.form?.url ?? look.url });
+  const [make, setMake] = useState(look.form?.make ?? false);
   const [emails, setEmails] = useState(false);
   const [visible, setVisible] = useState(true);
   const [unify, setUnify] = useState(true);
-  const [found, setFound] = useState<{ checks: Check[]; tables: number } | null>(null);
+  const [found, setFound] = useState<Found | null>(null);
   const [drop, setDrop] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const named = /^https?:\/\/[^/:]*[a-z][^/:]*\.[^/:]+(?:\/|$)/i.test(form.url); // A real domain, not an IP address or «localhost».
   const ready = found !== null && found.checks.every(([status]) => status !== "bad");
 
+  const forget = () => { // Another login: what was found no longer holds.
+    setFound(null);
+    setDrop(false);
+  };
   const set = (name: keyof typeof form) => ({
     value: form[name],
     onChange: (event: { target: HTMLInputElement }) => {
       setForm({ ...form, [name]: event.target.value });
-      if (name !== "url") {
-        setFound(null); // Another login: what was found no longer holds.
-        setDrop(false);
-      }
+      if (name !== "url") forget();
     },
   });
   const run = async (act: () => Promise<void>) => {
@@ -300,34 +311,45 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
   };
   const check = (event: FormEvent) => {
     event.preventDefault();
-    run(async () => setFound(await ask("database", form)));
+    forget();
+    run(async () => setFound(await ask<Found>("database", { ...form, make: make ? 1 : "" })));
   };
   const start = (event: FormEvent) => {
     event.preventDefault();
-    run(async () => started(await ask<Step>("start", { ...form, emails: emails ? 1 : "", visible: visible ? 1 : "", unify: unify && named ? 1 : "", drop: drop ? 1 : "" })));
+    run(async () => started(await ask<Step>("start", { ...form, emails: emails ? 1 : "", visible: visible ? 1 : "", unify: unify && named ? 1 : "", make: make ? 1 : "", drop: drop ? found!.seal : "" })));
   };
 
   return (
     <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }}>
       <form className="kc-card" onSubmit={check}>
-        <h2>پایگاه دادهٔ تازه</h2>
-        <p className="kc-quiet">در پنل هاست یک پایگاه داده و یک کاربر بسازید و مشخصاتشان را اینجا بنویسید.</p>
-        <More title="چطور بسازم؟">
+        <h2>پایگاه داده</h2>
+        <div className="kc-choice" role="radiogroup" aria-label="پایگاه داده از کجا بیاید؟">
+          {([
+            [false, "استفاده از پایگاه دادهٔ موجود", "پایگاه داده را قبلاً در پنل هاست ساخته‌اید. اگر چیزی در آن باشد، اول نشانتان می‌دهیم و فقط با تأیید شما پاک می‌شود."],
+            [true, "ساخت پایگاه دادهٔ تازه", "شما یک نام می‌نویسید و اینستالر پایگاه داده را می‌سازد. مناسب سرور مجازی و اختصاصی است؛ در هاست اشتراکی معمولاً باید آن را در پنل هاست بسازید و گزینهٔ دیگر را انتخاب کنید."],
+          ] as const).map(([value, title, text]) => (
+            <label key={title}>
+              <input type="radio" name="kooch-database" checked={make === value} disabled={busy} onChange={() => { setMake(value); setError(""); forget(); }} />
+              <span><b>{title}</b><small>{text}</small></span>
+            </label>
+          ))}
+        </div>
+        <More title="چطور در پنل هاست بسازم؟">
           <ol className="kc-how">
             <li><b>سی‌پنل:</b> «MySQL Database Wizard» را باز کنید، نام پایگاه داده، بعد نام کاربر و رمز را بدهید و در مرحلهٔ آخر «All Privileges» را تیک بزنید.</li>
             <li><b>دایرکت‌ادمین:</b> «MySQL Management» و بعد «Create New Database». نام، کاربر و رمز را همان‌جا می‌دهید.</li>
           </ol>
         </More>
         <div className="kc-fields">
-          <Field label="نام پایگاه داده" placeholder="user_site" required {...set("name")} />
-          <Field label="نام کاربری" placeholder="user_site" required {...set("user")} />
+          <Field label={make ? "نام پایگاه دادهٔ تازه" : "نام پایگاه داده"} hint={make ? "حروف انگلیسی، عدد و خط زیر؛ نامی که از قبل نباشد." : undefined} placeholder="user_site" required {...set("name")} />
+          <Field label="نام کاربری" hint={make ? "کاربری که اجازهٔ ساخت پایگاه داده دارد، مثل root." : undefined} placeholder={make ? "root" : "user_site"} required {...set("user")} />
           <Field label="رمز" secret {...set("pass")} />
           <Field label="نشانی سرور" hint="اگر هاست چیز دیگری نگفته، localhost بماند." {...set("host")} />
         </div>
         {found && <div className="kc-checks"><Tasks items={rows(found.checks)} /></div>}
-        {!found && error && <Notice kind="bad" title="اتصال برقرار نشد">{error}</Notice>}
+        {!found && error && <Notice kind="bad" title={make ? "پایگاه داده آماده نشد" : "اتصال برقرار نشد"}>{error}</Notice>}
         <div className="kc-acts">
-          <Button type="submit" kind={ready ? "soft" : "main"} busy={busy && !ready}>{found ? "دوباره بررسی کن" : "بررسی اتصال"}</Button>
+          <Button type="submit" kind={ready ? "soft" : "main"} busy={busy && !ready}>{found ? "دوباره بررسی کن" : make ? "ساخت پایگاه داده" : "بررسی اتصال"}</Button>
           <Button kind="plain" onClick={back}>برگشت به پیش‌نیازها</Button>
         </div>
       </form>
@@ -340,14 +362,17 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
             {look.site?.hidden && <Switch on={visible} change={setVisible} label="گوگل این سایت را ببیند" hint="سایت مبدا از موتورهای جستجو پنهان بود. برای دامنهٔ اصلی روشن بماند." />}
             <Switch on={emails} change={setEmails} label={<>ایمیل‌های روی <bdi dir="ltr">{domain(look.site?.url ?? "")}</bdi> هم عوض شوند</>} hint="فقط اگر صندوق ایمیل روی دامنهٔ قبلی واقعی نیست." />
           </div>
-          {found.tables > 0 && (
-            <Notice kind="warn" title="جدول‌های قبلی باید پاک شوند">
-              <p>{fa(found.tables)} جدول در این پایگاه داده از یک وردپرس قبلی مانده است. پاک شدنشان برگشتی ندارد.</p>
-              <Switch on={drop} change={setDrop} label="جدول‌های قبلی پاک شوند" />
+          {found.tables.length > 0 && (
+            <Notice kind="warn" title="این پایگاه داده اول خالی می‌شود">
+              <p>هر {fa(found.tables.length)} جدول آن پاک می‌شود، حتی اگر مال سایت یا برنامهٔ دیگری باشد. این کار برگشتی ندارد؛ اگر لازمشان دارید، اول از پنل هاست پشتیبان بگیرید.</p>
+              {found.sites.length > 0 && <p>سایت داخل آن: {found.sites.map((url, i) => <span key={url}>{i > 0 && "، "}<bdi dir="ltr">{url}</bdi></span>)}</p>}
+              {found.own && <p><b>این همان سایتی است که بسته‌اش را ساخته‌اید.</b> اگر هنوز با همین پایگاه داده کار می‌کند، از کار می‌افتد و سفارش‌های بعد از ساخت بسته از دست می‌رود.</p>}
+              <More title="نام جدول‌ها"><ul className="kc-paths" dir="ltr">{found.tables.map((name) => <li key={name}>{name}</li>)}</ul></More>
+              <Switch on={drop} change={setDrop} label="همهٔ این جدول‌ها پاک شوند" />
             </Notice>
           )}
           {error && <Notice kind="bad">{error}</Notice>}
-          <Button type="submit" busy={busy} disabled={found.tables > 0 && !drop}>شروع جابه‌جایی</Button>
+          <Button type="submit" busy={busy} disabled={found.tables.length > 0 && !drop}>{found.tables.length > 0 ? "خالی کن و جابه‌جایی را شروع کن" : "شروع جابه‌جایی"}</Button>
         </motion.form>
       )}
     </motion.div>
