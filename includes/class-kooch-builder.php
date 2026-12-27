@@ -1,8 +1,8 @@
 <?php
 /**
  * Builds a package in many short steps: look at the files, wait for the owner's choice, write the database
- * and the files into one ZIP. The browser asks for one step after another; a step that dies (timeout,
- * closed tab) is simply asked for again and continues from the last saved position.
+ * and the files into one ZIP. The browser asks for one step after another, or the site itself while nobody looks
+ * (Kooch_Background); a step that dies is simply asked for again and continues from the last saved position.
  *
  * Each package has its own folder with an unguessable name under uploads/kooch-…/. The archive is served as
  * a plain file, so the web server handles slow and resumed downloads; its name is the secret.
@@ -26,6 +26,22 @@ class Kooch_Builder {
 	 * Hook of the daily clean-up.
 	 */
 	public const CRON = 'kooch_expire';
+
+	/**
+	 * Option with the time at which the database of the last finished package began to be read. It outlives the package:
+	 * the owner may delete that, or be late with closing the site.
+	 */
+	private const PACKED = 'kooch_packed';
+
+	/**
+	 * Phases in which there is something to do. In «ready» the owner has to choose first.
+	 */
+	private const WORK = array( 'scan', 'database', 'files', 'finish' );
+
+	/**
+	 * Steps in a row that may fail while nobody looks. Then only the owner can go on.
+	 */
+	private const TRIES = 10;
 
 	/**
 	 * Files and folders of the site root that belong to the host, are backups, or are left over from an installer
@@ -62,6 +78,9 @@ class Kooch_Builder {
 			array(
 				'id'      => $id,
 				'token'   => bin2hex( random_bytes( 8 ) ),
+				'key'     => bin2hex( random_bytes( 16 ) ), // Opens Kooch_Background::work().
+				'turn'    => 0, // Steps done.
+				'tries'   => 0, // Steps begun in the background since the last one that was finished.
 				'phase'   => 'scan',
 				'created' => time(),
 				'dirs'    => array( '' ),
@@ -105,6 +124,7 @@ class Kooch_Builder {
 		$job['part']   = 0;
 		$job['rows']   = array();
 		$job['next']   = null;
+		$job['since']  = time(); // What is ordered from now on may be missing in the package.
 
 		$job['phase'] = 'database';
 		self::save( $job );
@@ -116,16 +136,25 @@ class Kooch_Builder {
 	 * @param string $id      Package id.
 	 * @param int    $seconds Seconds the browser wants to wait.
 	 * @param int    $level   Pace the browser asks for, see Kooch_Pace.
+	 * @param int    $turn    In the background: steps done when this one was asked for. It waits for a request that is
+	 *                        still at work, and does nothing when that one has done the step.
 	 * @return array<string, mixed>|null What the screen shows, or null when another request is at it.
 	 * @throws RuntimeException When the step fails; code 507 when the disk is (nearly) full.
 	 */
-	public static function step( string $id, int $seconds, int $level ): ?array {
+	public static function step( string $id, int $seconds, int $level, ?int $turn = null ): ?array {
 		self::job( $id ); // Refuses an unknown id.
-		$lock = Kooch_Util::lock( self::dir( $id ) . '/lock' );
+		$lock = Kooch_Util::lock( self::dir( $id ) . '/lock', null !== $turn );
 		if ( ! $lock ) {
 			return null;
 		}
 		$job = self::job( $id ); // Read under the lock: the step before may have saved a moment ago.
+		if ( null !== $turn && ( $turn !== $job['turn'] || ! in_array( $job['phase'], self::WORK, true ) ) ) {
+			return null;
+		}
+		if ( null !== $turn ) { // Counted before anything else: a step that gets killed cannot count itself.
+			++$job['tries'];
+			self::save( $job );
+		}
 		wp_raise_memory_limit( 'admin' );
 		$pace = Kooch_Pace::step( $seconds, $level );
 		try {
@@ -134,17 +163,21 @@ class Kooch_Builder {
 			} elseif ( in_array( $job['phase'], array( 'database', 'files', 'finish' ), true ) ) {
 				$job = self::pack( $job, $pace );
 			}
+			$job['turn']  = ( $job['turn'] ?? 0 ) + 1;
+			$job['tries'] = 0;
+			unset( $job['trouble'] );
 			self::save( $job );
 		} catch ( RuntimeException $e ) {
 			if ( 507 !== $e->getCode() ) {
 				throw $e;
 			}
-			self::delete( $id ); // Give the space back at once: the running site needs it.
+			self::remove( $id ); // Give the space back at once: the running site needs it.
 			throw new RuntimeException( esc_html__( 'فضای هاست داشت تمام می‌شد. بستهٔ نیمه‌کاره پاک شد تا سایت از کار نیفتد. فضا خالی کنید یا پوشه‌های بیشتری را کنار بگذارید و دوباره بسازید.', 'kooch' ), 507 );
 		}
 		if ( 'done' === $job['phase'] ) { // Only now: until this is saved, a killed step needs them to try again.
 			wp_delete_file( self::dir( $id ) . '/files.txt' );
 			wp_delete_file( self::dir( $id ) . '/' . $job['file'] . '.dir' );
+			wp_delete_file( self::dir( $id ) . '/away' );
 		}
 		return self::view( $job ) + array(
 			'level' => $pace->level,
@@ -185,12 +218,17 @@ class Kooch_Builder {
 	 */
 	public static function view( array $job ): array {
 		$out = array(
-			'id'    => $job['id'],
-			'phase' => $job['phase'],
-			'files' => $job['files'],
-			'bytes' => $job['bytes'],
-			'notes' => $job['notes'],
+			'id'         => $job['id'],
+			'phase'      => $job['phase'],
+			'created'    => $job['created'],
+			'background' => ! empty( $job['background'] ),
+			'files'      => $job['files'],
+			'bytes'      => $job['bytes'],
+			'notes'      => $job['notes'],
 		);
+		if ( ( $job['tries'] ?? 0 ) >= self::TRIES ) {
+			$out['stalled'] = $job['trouble'] ?? __( 'هاست چند بار پشت سر هم ساخت را وسط کار قطع کرد. «ادامه» را بزنید تا از همان‌جا دنبال شود.', 'kooch' );
+		}
 		if ( 'ready' === $job['phase'] ) {
 			$out += array(
 				'groups'   => $job['groups'],
@@ -202,7 +240,6 @@ class Kooch_Builder {
 			);
 		} elseif ( 'done' === $job['phase'] ) {
 			$out += array(
-				'created'   => $job['created'],
 				'expires'   => $job['created'] + self::KEEP_DAYS * DAY_IN_SECONDS,
 				'code'      => $job['code'],
 				'file'      => $job['file'],
@@ -223,6 +260,7 @@ class Kooch_Builder {
 			$ahead         = array_sum( array_column( array_slice( $job['tables'], $job['table'] ), 'bytes' ) );
 			$out['tables'] = array( $job['table'], count( $job['tables'] ) );
 			$out['did']    = $job['did'];
+			$out['name']   = $job['name'] ?? 'installer.php';
 			// The database is small but slow per byte, so it gets a fixed share of the bar.
 			$out['progress'] = 'database' === $job['phase'] ? 0.15 * ( 1 - $ahead / $rows ) : 0.15 + 0.85 * min( 1, $job['did'] / max( 1, $job['bytes'] ) );
 		}
@@ -247,18 +285,153 @@ class Kooch_Builder {
 	}
 
 	/**
-	 * A package whose building stopped on the way (closed tab), to go on with.
+	 * When the database of the last finished package began to be read.
+	 *
+	 * @return int Unix time; 0 when no package was ever made.
+	 */
+	public static function packed(): int {
+		$since = (int) get_option( self::PACKED );
+		return $since ? $since : (int) ( self::packages()[0]['created'] ?? 0 ); // A package of an older version left no note.
+	}
+
+	/**
+	 * The package that is being built, or waits for the owner's choice. A choice left open for an hour does not count:
+	 * the list of files is old by then, and what was uploaded since would be missing.
 	 *
 	 * @return array<string, mixed>|null
 	 */
 	public static function unfinished(): ?array {
 		foreach ( glob( self::root() . '/*', GLOB_ONLYDIR ) as $dir ) {
 			$job = Kooch_Util::read_json( $dir . '/job.php' );
-			if ( $job && in_array( $job['phase'], array( 'database', 'files', 'finish' ), true ) ) {
+			if ( $job && 'done' !== $job['phase'] && ( 'ready' !== $job['phase'] || (int) @filemtime( $dir . '/job.php' ) > time() - HOUR_IN_SECONDS ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors -- may be deleted this moment.
 				return self::view( $job );
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * What the background has to know about the package that is being built.
+	 *
+	 * @return array{id: string, turn: int, tries: int, quiet: bool}|null Quiet: nobody has saved a step for a minute, longer
+	 *                                                                    than a screen ever rests. Null when there is
+	 *                                                                    nothing to do, or it has failed too often.
+	 */
+	public static function working(): ?array {
+		foreach ( glob( self::root() . '/*', GLOB_ONLYDIR ) as $dir ) {
+			$job = Kooch_Util::read_json( $dir . '/job.php' );
+			if ( $job && isset( $job['turn'] ) && in_array( $job['phase'], self::WORK, true ) && $job['tries'] < self::TRIES ) {
+				clearstatcache( true, $dir . '/job.php' );
+				return array(
+					'id'    => $job['id'],
+					'turn'  => $job['turn'],
+					'tries' => $job['tries'],
+					'quiet' => (int) @filemtime( $dir . '/job.php' ) < time() - MINUTE_IN_SECONDS, // phpcs:ignore WordPress.PHP.NoSilencedErrors -- may be deleted this moment.
+				);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Remember that the screen was closed or put away.
+	 *
+	 * @param string $id    Package id.
+	 * @param string $visit Name of the stay on the screen that has ended; empty when nobody knows.
+	 */
+	public static function leave( string $id, string $visit ): void {
+		self::job( $id ); // Refuses an unknown id.
+		@file_put_contents( self::dir( $id ) . '/away', $visit ); // phpcs:ignore -- a mark beside the job, written without its lock; the package may be deleted this moment.
+	}
+
+	/**
+	 * A screen asks for a step, so it is there. A late request of the stay that has just ended does not count.
+	 *
+	 * @param string $id    Package id.
+	 * @param string $visit Name of the stay on the screen.
+	 */
+	public static function back( string $id, string $visit ): void {
+		if ( self::is_alone( $id ) && ( '' === $visit || @file_get_contents( self::dir( $id ) . '/away' ) !== $visit ) ) { // phpcs:ignore -- another screen may take it away this moment.
+			wp_delete_file( self::dir( $id ) . '/away' );
+		}
+	}
+
+	/**
+	 * Whether no screen is looking after a package.
+	 *
+	 * @param string $id Package id.
+	 * @return bool
+	 */
+	public static function is_alone( string $id ): bool {
+		return preg_match( '/^[0-9a-f]{24}$/', $id ) && file_exists( self::dir( $id ) . '/away' );
+	}
+
+	/**
+	 * Key for requests of this site to itself.
+	 *
+	 * @param string $id Package id.
+	 * @return string Empty when there is no such package, or it was begun by an older version.
+	 */
+	public static function key( string $id ): string {
+		try {
+			return self::job( $id )['key'] ?? '';
+		} catch ( RuntimeException $e ) {
+			return '';
+		}
+	}
+
+	/**
+	 * Whether a key belongs to a package.
+	 *
+	 * @param string $id  Package id.
+	 * @param string $key Key.
+	 * @return bool
+	 */
+	public static function is_key( string $id, string $key ): bool {
+		$right = self::key( $id );
+		return '' !== $right && hash_equals( $right, $key );
+	}
+
+	/**
+	 * Remember whether this host lets the site work in the background.
+	 *
+	 * @param string $id      Package id.
+	 * @param bool   $allowed Whether it does.
+	 */
+	public static function allow_background( string $id, bool $allowed ): void {
+		self::change( $id, 'background', $allowed );
+	}
+
+	/**
+	 * Remember why a step has failed in the background.
+	 *
+	 * @param string $id   Package id.
+	 * @param string $text Reason.
+	 * @return bool False when the package is gone.
+	 */
+	public static function trouble( string $id, string $text ): bool {
+		try {
+			self::change( $id, 'trouble', $text );
+			return true;
+		} catch ( RuntimeException $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Change one value of a job, between two steps.
+	 *
+	 * @param string      $id    Package id.
+	 * @param string      $name  Name.
+	 * @param string|bool $value Value.
+	 */
+	private static function change( string $id, string $name, $value ): void {
+		self::job( $id ); // Refuses an unknown id.
+		$lock         = Kooch_Util::lock( self::dir( $id ) . '/lock', true );
+		$job          = self::job( $id );
+		$job[ $name ] = $value;
+		self::save( $job );
+		unset( $lock ); // Held until here.
 	}
 
 	/**
@@ -277,14 +450,25 @@ class Kooch_Builder {
 	}
 
 	/**
-	 * Delete a package.
+	 * Delete a package. A step that is running in the background ends first: it would write into a folder that is gone.
 	 *
 	 * @param string $id Package id.
 	 */
 	public static function delete( string $id ): void {
-		if ( ! preg_match( '/^[0-9a-f]{24}$/', $id ) ) {
+		if ( ! preg_match( '/^[0-9a-f]{24}$/', $id ) || ! is_dir( self::dir( $id ) ) ) {
 			return;
 		}
+		$lock = Kooch_Util::lock( self::dir( $id ) . '/lock', true );
+		self::remove( $id );
+		unset( $lock ); // Held until here.
+	}
+
+	/**
+	 * Delete the files of a package.
+	 *
+	 * @param string $id Package id, already checked.
+	 */
+	private static function remove( string $id ): void {
 		foreach ( (array) glob( self::dir( $id ) . '/*' ) as $file ) {
 			wp_delete_file( $file );
 		}
@@ -313,6 +497,7 @@ class Kooch_Builder {
 		wp_delete_file( self::root() . '/index.php' );
 		@rmdir( self::root() ); // phpcs:ignore -- see delete().
 		delete_option( 'kooch_dir' );
+		delete_option( self::PACKED );
 	}
 
 	/**
@@ -494,6 +679,7 @@ class Kooch_Builder {
 		$zip->finish( 'kooch:' . $job['token'] . ':' . $at );
 		$job['size']  = filesize( self::dir( $job['id'] ) . '/' . $job['file'] );
 		$job['phase'] = 'done';
+		update_option( self::PACKED, $job['since'] ?? $job['created'], false );
 		foreach ( array( 'zip', 'tables', 'optional', 'skip', 'rows', 'next', 'groups' ) as $key ) {
 			unset( $job[ $key ] );
 		}

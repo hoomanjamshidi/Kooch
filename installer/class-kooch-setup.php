@@ -296,7 +296,7 @@ class Kooch_Setup {
 	 */
 	private function make( array $login ) {
 		if ( ! preg_match( '/^[A-Za-z0-9_$-]{1,64}$/D', $login['name'] ) ) {
-			throw new RuntimeException( 'نام پایگاه داده فقط می‌تواند حروف انگلیسی، عدد، «_» و «-» داشته باشد و حداکثر ۶۴ نویسه است.' );
+			throw new RuntimeException( 'نام پایگاه داده فقط می‌تواند حروف انگلیسی، عدد، «_» و «-» داشته باشد و حداکثر ۶۴ نویسه است.', 422 );
 		}
 		$mine   = $login['host'] . '/' . $login['name'];
 		$server = new Kooch_Import( array( 'name' => '' ) + $login );
@@ -350,7 +350,7 @@ class Kooch_Setup {
 		}
 		$url = rtrim( trim( isset( $_POST['url'] ) ? (string) $_POST['url'] : '' ), '/' );
 		if ( ! preg_match( '#^https?://[^\s/?\#"\'<>]+(?:/[^\s?\#"\'<>]*)?$#', $url ) ) {
-			throw new RuntimeException( 'نشانی تازهٔ سایت درست نیست. نمونه: https://example.com' );
+			throw new RuntimeException( 'نشانی تازهٔ سایت درست نیست. نمونه: https://example.com', 422 );
 		}
 		$login    = $this->login();
 		$db       = new Kooch_Import( $login );
@@ -794,7 +794,7 @@ class Kooch_Setup {
 		$out['name'] = trim( $out['name'] );
 		$out['user'] = trim( $out['user'] );
 		if ( '' === $out['name'] || '' === $out['user'] ) {
-			throw new RuntimeException( 'نام پایگاه داده و نام کاربری را وارد کنید.' );
+			throw new RuntimeException( 'نام پایگاه داده و نام کاربری را وارد کنید.', 422 );
 		}
 		return $out;
 	}
@@ -1063,6 +1063,11 @@ PHP;
 			array(
 				'host'   => preg_replace( '#^https?://#', '', $this->here() ),
 				'locked' => '' !== $this->config['code'],
+				'about'  => array( // For the error report: versions only, nothing that names this host.
+					'kooch'  => $this->config['version'],
+					'php'    => PHP_VERSION,
+					'server' => (string) strtok( isset( $_SERVER['SERVER_SOFTWARE'] ) ? (string) $_SERVER['SERVER_SOFTWARE'] : '', ' ' ),
+				),
 			),
 			JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE
 		), ';', $script, '</script></body></html>';

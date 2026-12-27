@@ -103,6 +103,7 @@ class Kooch_Replacer {
 
 		$full  = array();
 		$plain = array();
+		$mail  = array();
 		$rest  = array();
 		foreach ( $from as $old ) {
 			$host          = str_replace( '\:', self::COLON, self::quote( $old['bare'] ) );
@@ -112,6 +113,7 @@ class Kooch_Replacer {
 			// «localhost» or an IP address without a port is also the address of a mail or database server.
 			if ( strpos( $old['bare'], ':' ) || ( strpos( $old['bare'], '.' ) && ! preg_match( '/^[\d.]+$/', $old['bare'] ) ) ) {
 				$plain[] = $name;
+				$mail[]  = self::quote( strtok( $old['bare'], ':' ) );
 			}
 			if ( $old['bare'] !== $this->to['bare'] ) {
 				$rest[] = $host;
@@ -136,8 +138,11 @@ class Kooch_Replacer {
 		if ( $folders ) {
 			$rules[] = '(?<dir>' . self::BEGIN . '(?:' . implode( '|', $folders ) . ')' . self::END . ')';
 		}
+		if ( $emails && $mail ) {
+			$rules[] = '(?<mail>(?:(?<=@)|(?<=%40))(?:www\.)?(?:' . implode( '|', $mail ) . ')' . self::END . ')';
+		}
 		if ( $plain ) {
-			$rules[] = '(?<host>' . self::BEGIN . ( $emails ? '' : '(?<!@)(?<!%40)' ) . '(?:www\.)?(?:' . implode( '|', $plain ) . ')' . self::END . ')';
+			$rules[] = '(?<host>' . self::BEGIN . '(?<!@)(?<!%40)(?:www\.)?(?:' . implode( '|', $plain ) . ')' . self::END . ')';
 		}
 		if ( $rules ) {
 			$this->rule = '~' . implode( '|', $rules ) . '~i';
@@ -217,6 +222,9 @@ class Kooch_Replacer {
 		$slash = preg_match( '~' . self::SLASH . '~i', $m[0], $s ) ? $s[0] : '/';
 		if ( isset( $m['dir'] ) && '' !== $m['dir'] ) {
 			return str_replace( '/', $slash, $this->dir );
+		}
+		if ( isset( $m['mail'] ) && '' !== $m['mail'] ) {
+			return strtok( $this->to['bare'], ':' ); // A mailbox has no «www», no port and no folder.
 		}
 		$colon = isset( $m['colon'] ) && '' !== $m['colon'] ? $m['colon'] : ':';
 		$name  = str_replace( ':', $colon, $this->to['host'] ) . str_replace( '/', $slash, $this->to['path'] );

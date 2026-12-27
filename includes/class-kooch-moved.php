@@ -83,10 +83,12 @@ class Kooch_Moved {
 		if ( 'repair' === $state['mode'] ) {
 			// Whoever looks after the site sees it as it is; search engines may read robots.txt, or they stop coming.
 			if ( ! current_user_can( 'edit_others_posts' ) && '/robots.txt' !== substr( $path, -11 ) ) {
+				self::start_cron();
 				self::page( $state, 503 );
 			}
 			return;
 		}
+		self::start_cron();
 		$home = untrailingslashit( (string) wp_parse_url( home_url(), PHP_URL_PATH ) );
 		if ( '' !== $home && 0 === strpos( $uri, $home ) ) {
 			$uri = substr( $uri, strlen( $home ) );
@@ -98,6 +100,16 @@ class Kooch_Moved {
 		header( 'X-LiteSpeed-Cache-Control: no-cache' );
 		wp_redirect( untrailingslashit( $state['url'] ) . '/' . ltrim( $uri, '/' ), $reading ? 301 : 303, 'Kooch' ); // phpcs:ignore WordPress.Security.SafeRedirect -- another site on purpose; the address is set by an administrator.
 		exit;
+	}
+
+	/**
+	 * WP-Cron is started by visitors, and here they are sent away before WordPress gets to it. Kooch needs it on a closed
+	 * site, too: it looks after a package that is being built, and deletes old ones.
+	 */
+	private static function start_cron(): void {
+		if ( ! ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) && ! ( defined( 'ALTERNATE_WP_CRON' ) && ALTERNATE_WP_CRON ) ) {
+			spawn_cron(); // Does nothing unless a job is due, and once a minute at most.
+		}
 	}
 
 	/**
@@ -128,15 +140,16 @@ class Kooch_Moved {
 	}
 
 	/**
-	 * Of the scheduled jobs only Kooch's own runs: it deletes old packages.
+	 * Of the scheduled jobs only Kooch's own run: they delete old packages and go on with one that is being built.
 	 *
 	 * @return array<int, array<string, mixed>>
 	 */
 	public static function only_own_cron(): array {
 		$due = array();
 		foreach ( (array) _get_cron_array() as $time => $hooks ) {
-			if ( $time <= time() && isset( $hooks[ Kooch_Builder::CRON ] ) ) {
-				$due[ $time ] = array( Kooch_Builder::CRON => $hooks[ Kooch_Builder::CRON ] );
+			$own = is_array( $hooks ) ? array_intersect_key( $hooks, array_flip( array( Kooch_Builder::CRON, Kooch_Background::CRON ) ) ) : array();
+			if ( $time <= time() && $own ) {
+				$due[ $time ] = $own;
 			}
 		}
 		return $due;
@@ -214,11 +227,11 @@ class Kooch_Moved {
 	private static function check_address( string $url ): string {
 		$url = untrailingslashit( esc_url_raw( trim( $url ), array( 'http', 'https' ) ) );
 		if ( ! wp_parse_url( $url, PHP_URL_HOST ) ) {
-			throw new RuntimeException( esc_html__( 'نشانی تازه را کامل بنویسید. نمونه: https://example.com', 'kooch' ) );
+			throw new RuntimeException( esc_html__( 'نشانی تازه را کامل بنویسید. نمونه: https://example.com', 'kooch' ), 422 );
 		}
 		$plain = static fn( string $address ): string => (string) preg_replace( '#^https?://(?:www\.)?#', '', strtolower( untrailingslashit( $address ) ) );
 		if ( $plain( $url ) === $plain( home_url() ) ) {
-			throw new RuntimeException( esc_html__( 'این نشانی خود همین سایت است. نشانی جایی را بنویسید که سایت به آن رفته.', 'kooch' ) );
+			throw new RuntimeException( esc_html__( 'این نشانی خود همین سایت است. نشانی جایی را بنویسید که سایت به آن رفته.', 'kooch' ), 422 );
 		}
 		return $url;
 	}

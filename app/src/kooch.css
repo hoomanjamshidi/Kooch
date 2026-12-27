@@ -179,9 +179,13 @@
 
 #kooch .kc-notice { display: flex; gap: 12px; margin-top: 20px; padding: 16px 20px; border-radius: 20px; }
 #kooch .kc-notice > .kc-ico { margin-top: 4px; }
-#kooch .kc-notice > div { flex: 1; min-width: 0; }
+#kooch .kc-notice > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #kooch .kc-notice b { display: block; }
 #kooch .kc-notice .kc-btn { margin-top: 10px; background: #fff; }
+#kooch .kc-report { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
+#kooch .kc-report small { flex: 1 1 300px; }
+#kooch :is(.kc-report, .kc-notice) a { color: inherit; font-weight: 700; }
+#kooch .kc-notice .kc-copy { min-height: 36px; padding: 4px 14px; background: #fff; }
 #kooch .kc-notice.is-bad { background: var(--kc-bad-soft); color: #8f1a20; }
 #kooch .kc-notice.is-warn { background: var(--kc-warn-soft); color: #6b4500; }
 #kooch .kc-notice .kc-paths { color: inherit; }

@@ -41,12 +41,13 @@ export function Button({ kind = "main", busy = false, children, ...rest }: { kin
   );
 }
 
-export function CopyButton({ text, label }: { text: string; label: string }) {
+/** Copies a text. «whole» writes the label on the button, for one that does not stand beside its text. */
+export function CopyButton({ text, label, whole = false }: { text: string; label: string; whole?: boolean }) {
   const [done, setDone] = useState(false);
   return (
     <button type="button" className="kc-copy" aria-label={label} onClick={() => copy(text).then(() => { setDone(true); window.setTimeout(() => setDone(false), 1600); })}>
       <Icon name={done ? "check" : "copy"} size={18} />
-      <span aria-live="polite">{done ? "کپی شد" : "کپی"}</span>
+      <span aria-live="polite">{done ? "کپی شد" : whole ? label : "کپی"}</span>
     </button>
   );
 }

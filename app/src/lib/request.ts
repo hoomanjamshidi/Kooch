@@ -1,10 +1,16 @@
 /** Talking to the server: single requests, and long jobs done in many short steps. */
 
+import type { Problem } from "./report";
+
 export class Refused extends Error {
   constructor(message: string, readonly code: number) {
     super(message);
   }
 }
+
+/** What went wrong, for the screen and for the error report. «lost» replaces the browser's own words when no answer came. */
+export const problemOf = (error: unknown, stage: string, lost?: string): Problem =>
+  error instanceof Refused ? { text: error.message, code: error.code, stage } : { text: lost ?? (error as Error).message, code: 0, stage };
 
 export type Ask = <T>(what: string, fields?: Record<string, string | number>, seconds?: number) => Promise<T>;
 

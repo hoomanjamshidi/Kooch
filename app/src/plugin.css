@@ -14,6 +14,8 @@
 #kooch .kc-row small { color: var(--kc-muted); font-size: 13px; }
 #kooch .kc-row-code { display: flex; align-items: center; gap: 10px; }
 #kooch .kc-row-code b { font-size: 15px; }
+#kooch .kc-building .kc-quiet { margin-bottom: 20px; }
+#kooch .kc-building > .kc-btn { margin-top: 12px; }
 #kooch .kc-closing { margin-top: 40px; }
 #kooch .kc-closing .kc-quiet { margin-bottom: 18px; }
 #kooch .kc-row-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 268px; }

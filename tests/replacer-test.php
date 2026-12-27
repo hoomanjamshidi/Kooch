@@ -53,6 +53,13 @@ same( false, $r->remains( "$n/a" ), 'no false leftover' );
 $e = new Kooch_Replacer( array( 'http://temp.ir' ), $n, array(), '/x/y', true );
 same( 'info@kooch-new.com', $e->value( 'info@temp.ir' ), 'e-mail changed when asked' );
 same( 'mail%40kooch-new.com', $e->value( 'mail%40temp.ir' ), 'encoded e-mail changed when asked' );
+same( 'https://kooch-new.com/a temp.irx info@temp.ir.com', $e->value( 'http://temp.ir/a temp.irx info@temp.ir.com' ), 'addresses and other names beside e-mails' );
+foreach ( array( 'https://www.kooch-new.com', 'https://kooch-new.com/shop', 'http://kooch-new.com:8080' ) as $to ) {
+	$e = new Kooch_Replacer( array( 'http://temp.ir' ), $to, array(), '/x/y', true );
+	same( "info@kooch-new.com $to/a", $e->value( 'info@temp.ir http://temp.ir/a' ), "e-mail gets the bare domain of $to" );
+}
+$e = new Kooch_Replacer( array( 'http://temp.ir/wp' ), $n, array(), '/x/y', true );
+same( 's:18:"info@kooch-new.com";', $e->value( 's:12:"info@temp.ir";' ), 'e-mail of a site in a folder, serialized' );
 
 // Serialized values.
 class Kooch_Thing {

@@ -12,3 +12,4 @@ require_once __DIR__ . '/includes/class-kooch-builder.php';
 
 Kooch_Builder::purge();
 delete_option( 'kooch_closed' );
+delete_option( 'kooch_failed' );

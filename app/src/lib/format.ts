@@ -20,6 +20,9 @@ export const when = (time: number) =>
 /** «example.com/shop» from an address. */
 export const domain = (url: string) => decodeURI(url.replace(/^https?:\/\//, "").replace(/\/$/, ""));
 
+/** What stands after the @ of a mailbox on this address: no «www», no port, no folder. */
+export const mailbox = (url: string) => url.trim().replace(/^https?:\/\/(?:www\.)?/i, "").replace(/[/:?#].*$/, "");
+
 export async function copy(text: string): Promise<void> {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);

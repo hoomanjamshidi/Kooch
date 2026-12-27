@@ -63,6 +63,10 @@ class Kooch_Admin {
 		wp_enqueue_style( 'kooch', KOOCH_URL . 'assets/plugin.css', array(), (string) filemtime( KOOCH_DIR . 'assets/plugin.css' ) );
 		wp_add_inline_style( 'kooch', '@font-face{font-family:Estedad;src:url(' . esc_url_raw( KOOCH_URL . 'assets/fonts/Estedad-Variable.woff2' ) . ') format("woff2");font-weight:100 900;font-display:swap}' );
 		wp_enqueue_script( 'kooch', KOOCH_URL . 'assets/plugin.js', array(), (string) filemtime( KOOCH_DIR . 'assets/plugin.js' ), true );
+		$unfinished = Kooch_Builder::unfinished();
+		if ( $unfinished ) {
+			Kooch_Background::watch(); // In case the list of scheduled jobs was emptied meanwhile.
+		}
 		$data = array(
 			'ajax'       => admin_url( 'admin-ajax.php' ),
 			'asset'      => KOOCH_URL . 'assets/plugin.css',
@@ -70,11 +74,19 @@ class Kooch_Admin {
 			'site'       => Kooch_Site::facts(),
 			'blockers'   => Kooch_Site::blockers(),
 			'packages'   => Kooch_Builder::packages(),
-			'unfinished' => Kooch_Builder::unfinished(),
+			'unfinished' => $unfinished,
+			'failed'     => Kooch_Background::failure(),
 			'days'       => Kooch_Builder::KEEP_DAYS,
 			'can_lock'   => function_exists( 'openssl_pbkdf2' ),
 			'moved'      => Kooch_Moved::state(),
 			'preview'    => home_url( '/?kooch_preview=1' ),
+			'missed'     => Kooch_Site::missed( Kooch_Builder::packed() ),
+			'about'      => array( // For the error report: versions only, nothing that names this site.
+				'kooch'  => KOOCH_VERSION,
+				'php'    => PHP_VERSION,
+				'wp'     => get_bloginfo( 'version' ),
+				'server' => (string) strtok( sanitize_text_field( wp_unslash( $_SERVER['SERVER_SOFTWARE'] ?? '' ) ), ' ' ),
+			),
 		);
 		wp_add_inline_script( 'kooch', 'window.KOOCH = ' . wp_json_encode( $data, JSON_HEX_TAG | JSON_HEX_AMP ) . ';', 'before' );
 	}
@@ -96,6 +108,8 @@ class Kooch_Admin {
 		}
 		$do = isset( $_POST['do'] ) ? sanitize_key( $_POST['do'] ) : '';
 		$id = isset( $_POST['id'] ) ? sanitize_key( $_POST['id'] ) : '';
+		// Name of one stay on the screen, chosen by the browser; only ever compared.
+		$visit = isset( $_POST['visit'] ) ? sanitize_key( $_POST['visit'] ) : '';
 		// Only packing needs what the blockers are about. A closed site must open again whatever is wrong with the host.
 		$blockers = in_array( $do, array( 'create', 'confirm', 'step' ), true ) ? Kooch_Site::blockers() : array();
 		if ( $blockers ) {
@@ -104,15 +118,31 @@ class Kooch_Admin {
 		try {
 			switch ( $do ) {
 				case 'create':
-					wp_send_json_success( array( 'id' => Kooch_Builder::create() ) );
+					$id = Kooch_Builder::create();
+					Kooch_Background::begin( $id );
+					wp_send_json_success( Kooch_Builder::view( Kooch_Builder::job( $id ) ) );
 					break;
 				case 'step':
+					Kooch_Builder::back( $id, $visit );
+					Kooch_Background::stand_by( $id );
 					wp_send_json_success( Kooch_Builder::step( $id, isset( $_POST['seconds'] ) ? absint( $_POST['seconds'] ) : 0, isset( $_POST['level'] ) ? absint( $_POST['level'] ) : 0 ) );
 					break;
+				case 'leave':
+					Kooch_Background::leave( $id, $visit );
+					exit;
 				case 'confirm':
+					// Before the database is read, or an order could still slip in between.
+					if ( ! empty( $_POST['repair'] ) && 'ready' === Kooch_Builder::job( $id )['phase'] && '' === Kooch_Moved::state()['mode'] ) {
+						$repair = array(
+							'mode' => 'repair',
+							'jobs' => true,
+						);
+						Kooch_Moved::close( $repair + Kooch_Moved::state(), true );
+					}
 					$skip = json_decode( isset( $_POST['skip'] ) ? (string) wp_unslash( $_POST['skip'] ) : '[]', true ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- compared with the known folders in confirm().
 					Kooch_Builder::confirm( $id, is_array( $skip ) ? array_filter( $skip, 'is_string' ) : array(), ! empty( $_POST['lock'] ) && function_exists( 'openssl_pbkdf2' ) );
-					wp_send_json_success();
+					Kooch_Background::watch();
+					wp_send_json_success( array( 'moved' => Kooch_Moved::state() ) );
 					break;
 				case 'close':
 					$wanted = array(
@@ -122,7 +152,9 @@ class Kooch_Admin {
 						'text'  => isset( $_POST['text'] ) ? sanitize_textarea_field( wp_unslash( $_POST['text'] ) ) : '',
 						'jobs'  => ! empty( $_POST['jobs'] ),
 					);
-					wp_send_json_success( Kooch_Moved::close( $wanted, ! empty( $_POST['force'] ) ) );
+					$answer = Kooch_Moved::close( $wanted, ! empty( $_POST['force'] ) );
+					// Counted after closing: until then somebody could still order.
+					wp_send_json_success( $answer + array( 'missed' => Kooch_Site::missed( Kooch_Builder::packed() ) ) );
 					break;
 				case 'open':
 					Kooch_Moved::open();

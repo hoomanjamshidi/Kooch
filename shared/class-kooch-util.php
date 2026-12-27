@@ -81,7 +81,8 @@ class Kooch_Util {
 	 * @return array<string, mixed>|null Null when missing or damaged.
 	 */
 	public static function read_json( $path ) {
-		$raw = is_file( $path ) ? file_get_contents( $path ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions -- local file.
+		// Another request may delete it this moment, and the warning would put its secret folder into the log of the host.
+		$raw = is_file( $path ) ? @file_get_contents( $path ) : false; // phpcs:ignore -- see above.
 		if ( ! is_string( $raw ) || 0 !== strpos( $raw, self::GUARD ) ) {
 			return null;
 		}
@@ -97,7 +98,7 @@ class Kooch_Util {
 	 * @return resource|null Null when another request holds it.
 	 */
 	public static function lock( $path, $wait = false ) {
-		$handle = fopen( $path, 'c' ); // phpcs:ignore WordPress.WP.AlternativeFunctions -- flock needs a handle.
+		$handle = @fopen( $path, 'c' ); // phpcs:ignore -- flock needs a handle; no warning for the reason in read_json().
 		return $handle && flock( $handle, $wait ? LOCK_EX : LOCK_EX | LOCK_NB ) ? $handle : null;
 	}
 }

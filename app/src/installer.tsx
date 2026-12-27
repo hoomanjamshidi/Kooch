@@ -1,9 +1,11 @@
 import { motion, MotionConfig } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { domain, fa, size } from "./lib/format";
-import { post, Refused, work, type Ask, type Pace } from "./lib/request";
+import { domain, fa, mailbox, size } from "./lib/format";
+import type { About, Problem } from "./lib/report";
+import { post, problemOf, Refused, work, type Ask, type Pace } from "./lib/request";
 import { Button, Field, More, Notice, Steps, Sure, Switch, Ticker } from "./parts/controls";
+import { Failure, ReportCopy, type Source } from "./parts/failure";
 import { Icon } from "./parts/icons";
 import { Percent, Scene } from "./parts/scene";
 import { Stamp } from "./parts/stamp";
@@ -78,7 +80,7 @@ interface Step {
   report?: Report;
 }
 
-const { host, locked } = (window as unknown as { KOOCH: { host: string; locked: boolean } }).KOOCH;
+const { host, locked, about } = (window as unknown as { KOOCH: { host: string; locked: boolean; about: About } }).KOOCH;
 const memory = "kooch-key";
 const secret = "kooch-secret"; // Password of the package: kept in this tab only, never on the host.
 
@@ -90,11 +92,25 @@ const ask: Ask = async <T,>(what: string, fields = {}, seconds = 60) => {
   return (answer.data ?? null) as T;
 };
 
+const STAGES: Record<Phase, string> = {
+  new: "بررسی هاست",
+  database: "جابه‌جایی، پایگاه داده",
+  files: "جابه‌جایی، فایل‌ها",
+  settings: "جابه‌جایی، تنظیمات",
+  done: "پایان نصب",
+  reset: "شروع از نو",
+};
+
+/** What the error report must not hold: names of the package, both addresses, and what was typed into the forms. */
+const hidden = new Set([host, location.host, location.hostname]);
+const hide = (...values: Array<string | undefined>) => values.forEach((value) => value && hidden.add(value));
+const source: Source = { side: "اینستالر در هاست تازه", about, secrets: () => [...hidden, sessionStorage.getItem(secret) ?? ""] };
+
 function App() {
   const [look, setLook] = useState<Look | null>(null);
   const [step, setStep] = useState<Step | null>(null);
   const [report, setReport] = useState<Report | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem | null>(null);
   const [pace, setPace] = useState<Pace>({ level: 1, answer: null, waiting: 0 });
   const [busy, setBusy] = useState(() => !locked || !!sessionStorage.getItem(memory));
   const [undoing, setUndoing] = useState(false);
@@ -102,18 +118,20 @@ function App() {
   const top = useRef<HTMLDivElement>(null);
   const halt = useRef(false);
 
-  const run = async () => {
-    setError("");
+  const run = async (from: Phase) => {
+    let at = from;
+    setError(null);
     setBusy(true);
     halt.current = false;
     try {
       await work<Step>(ask, {}, (next) => {
         setStep(next);
+        at = next.phase;
         if (next.phase === "done") setReport(next.report!);
         return next.phase === "done";
       }, { show: setPace, stopped: () => halt.current });
     } catch (problem) {
-      setError((problem as Error).message);
+      setError(problemOf(problem, STAGES[at]));
     }
     setBusy(false);
   };
@@ -122,7 +140,7 @@ function App() {
   const startOver = async () => {
     halt.current = true; // The running step ends first: the server does one thing at a time.
     setUndoing(true);
-    setError("");
+    setError(null);
     try {
       for (;;) {
         const next = await ask<Look & { done: boolean }>("reset", { seconds: 5 }, 90);
@@ -134,17 +152,18 @@ function App() {
         }
       }
     } catch (problem) {
-      setError(problem instanceof Refused ? problem.message : "پاسخی از هاست نیامد. «شروع از نو» را دوباره بزنید.");
+      setError(problemOf(problem, STAGES.reset, "پاسخی از هاست نیامد. «شروع از نو» را دوباره بزنید."));
     }
     setUndoing(false);
     top.current?.scrollIntoView({ behavior: "smooth" });
   };
 
   const enter = (next: Look) => {
+    hide(next.file, next.site?.url, next.site ? domain(next.site.url) : undefined, next.form?.name, next.form?.user, next.form?.host, next.form?.url);
     setLook(next);
     if (next.phase === "reset") startOver();
     else if (next.phase === "done") setReport(next.report!);
-    else if (next.phase !== "new") run(); // The tab was closed on the way: go on by itself.
+    else if (next.phase !== "new") run(next.phase); // The tab was closed on the way: go on by itself.
   };
 
   useEffect(() => {
@@ -165,7 +184,7 @@ function App() {
   }, [step, report, undoing]);
 
   const open = async (code: string) => {
-    setError("");
+    setError(null);
     setBusy(true);
     try {
       const next = await ask<Look>("open", { code, secret: code });
@@ -173,7 +192,7 @@ function App() {
       sessionStorage.setItem(secret, code);
       enter(next);
     } catch (problem) {
-      setError(problem instanceof Refused ? problem.message : "پاسخی از هاست نیامد. اینترنت را بررسی کنید و دوباره امتحان کنید.");
+      setError(problemOf(problem, "باز کردن بسته", "پاسخی از هاست نیامد. اینترنت را بررسی کنید و دوباره امتحان کنید."));
     }
     setBusy(false);
   };
@@ -181,7 +200,7 @@ function App() {
   const started = (first: Step) => {
     setStep(first);
     top.current?.scrollIntoView({ behavior: "smooth" });
-    run();
+    run(first.phase);
   };
 
   const site = look?.site;
@@ -215,7 +234,7 @@ function App() {
               <Ticket stub={<div className="kc-stub-act"><Barcode seed={host} /><p>{locked ? "رمز روی بلیت همین بسته، در صفحهٔ «کوچ» سایت مبدا نوشته شده است." : "فایل زیپ و هاست بررسی می‌شوند."}</p></div>}>
                 {locked ? <Password busy={busy} open={open} /> : <div className="kc-code"><Tasks items={[{ status: busy ? "run" : "bad", title: busy ? "در حال باز کردن بسته" : "بسته باز نشد" }]} />{!busy && <Button kind="soft" onClick={() => open("")}>دوباره</Button>}</div>}
               </Ticket>
-              {error && <Notice kind="bad">{error}</Notice>}
+              {error && <Failure problem={error} from={source} />}
             </>
           ) : (
             <>
@@ -226,12 +245,11 @@ function App() {
                 </Ticket>
               )}
               {error && (
-                <Notice kind="bad" title="کار متوقف شد">
-                  <p>{error}</p>
-                  {step && <Button kind="soft" onClick={run}>ادامه</Button>}
-                </Notice>
+                <Failure title="کار متوقف شد" problem={error} from={source}>
+                  {step && <Button kind="soft" onClick={() => run(step.phase)}>ادامه</Button>}
+                </Failure>
               )}
-              {step ? <Moving step={step} stopped={error !== ""} pace={pace} startOver={startOver} /> : checked && !look.checks.some(([level]) => level === "bad") ? <Prepare look={look} back={() => setChecked(false)} started={started} /> : <Checks look={look} again={() => ask<Look>("look").then(setLook)} next={() => { setChecked(true); top.current?.scrollIntoView({ behavior: "smooth" }); }} />}
+              {step ? <Moving step={step} stopped={error !== null} pace={pace} startOver={startOver} /> : checked && !look.checks.some(([level]) => level === "bad") ? <Prepare look={look} back={() => setChecked(false)} started={started} /> : <Checks look={look} again={() => ask<Look>("look").then(setLook)} next={() => { setChecked(true); top.current?.scrollIntoView({ behavior: "smooth" }); }} />}
             </>
           )}
         </main>
@@ -283,7 +301,7 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
   const [unify, setUnify] = useState(true);
   const [found, setFound] = useState<Found | null>(null);
   const [drop, setDrop] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem | null>(null);
   const [busy, setBusy] = useState(false);
   const named = /^https?:\/\/[^/:]*[a-z][^/:]*\.[^/:]+(?:\/|$)/i.test(form.url); // A real domain, not an IP address or «localhost».
   const ready = found !== null && found.checks.every(([status]) => status !== "bad");
@@ -299,24 +317,25 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
       if (name !== "url") forget();
     },
   });
-  const run = async (act: () => Promise<void>) => {
-    setError("");
+  const run = async (stage: string, act: () => Promise<void>) => {
+    hide(form.name, form.user, form.pass, form.host, form.url, domain(form.url), mailbox(form.url));
+    setError(null);
     setBusy(true);
     try {
       await act();
     } catch (problem) {
-      setError(problem instanceof Refused ? problem.message : "پاسخی از هاست نیامد. دوباره امتحان کنید.");
+      setError(problemOf(problem, stage, "پاسخی از هاست نیامد. دوباره امتحان کنید."));
     }
     setBusy(false);
   };
   const check = (event: FormEvent) => {
     event.preventDefault();
     forget();
-    run(async () => setFound(await ask<Found>("database", { ...form, make: make ? 1 : "" })));
+    run(make ? "ساخت پایگاه داده" : "اتصال به پایگاه داده", async () => setFound(await ask<Found>("database", { ...form, make: make ? 1 : "" })));
   };
   const start = (event: FormEvent) => {
     event.preventDefault();
-    run(async () => started(await ask<Step>("start", { ...form, emails: emails ? 1 : "", visible: visible ? 1 : "", unify: unify && named ? 1 : "", make: make ? 1 : "", drop: drop ? found!.seal : "" })));
+    run("شروع جابه‌جایی", async () => started(await ask<Step>("start", { ...form, emails: emails ? 1 : "", visible: visible ? 1 : "", unify: unify && named ? 1 : "", make: make ? 1 : "", drop: drop ? found!.seal : "" })));
   };
 
   return (
@@ -329,7 +348,7 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
             [true, "ساخت پایگاه دادهٔ تازه", "شما یک نام می‌نویسید و اینستالر پایگاه داده را می‌سازد. مناسب سرور مجازی و اختصاصی است؛ در هاست اشتراکی معمولاً باید آن را در پنل هاست بسازید و گزینهٔ دیگر را انتخاب کنید."],
           ] as const).map(([value, title, text]) => (
             <label key={title}>
-              <input type="radio" name="kooch-database" checked={make === value} disabled={busy} onChange={() => { setMake(value); setError(""); forget(); }} />
+              <input type="radio" name="kooch-database" checked={make === value} disabled={busy} onChange={() => { setMake(value); setError(null); forget(); }} />
               <span><b>{title}</b><small>{text}</small></span>
             </label>
           ))}
@@ -347,7 +366,7 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
           <Field label="نشانی سرور" hint="اگر هاست چیز دیگری نگفته، localhost بماند." {...set("host")} />
         </div>
         {found && <div className="kc-checks"><Tasks items={rows(found.checks)} /></div>}
-        {!found && error && <Notice kind="bad" title={make ? "پایگاه داده آماده نشد" : "اتصال برقرار نشد"}>{error}</Notice>}
+        {!found && error && <Failure title={make ? "پایگاه داده آماده نشد" : "اتصال برقرار نشد"} problem={error} from={source} />}
         <div className="kc-acts">
           <Button type="submit" kind={ready ? "soft" : "main"} busy={busy && !ready}>{found ? "دوباره بررسی کن" : make ? "ساخت پایگاه داده" : "بررسی اتصال"}</Button>
           <Button kind="plain" onClick={back}>برگشت به پیش‌نیازها</Button>
@@ -360,7 +379,7 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
           <div className="kc-options">
             {named && <Switch on={unify} change={setUnify} label="همه به همین نشانی بروند" hint={<>هر کس با <bdi dir="ltr">http</bdi> یا با شکل دیگر دامنه ({/\/\/www\./i.test(form.url) ? "بدون" : "با"} <bdi dir="ltr">www</bdi>) بیاید، به <bdi dir="ltr">{form.url.replace(/\/$/, "")}</bdi> هدایت می‌شود. گوگل هم فقط یک نشانی می‌بیند.</>} />}
             {look.site?.hidden && <Switch on={visible} change={setVisible} label="گوگل این سایت را ببیند" hint="سایت مبدا از موتورهای جستجو پنهان بود. برای دامنهٔ اصلی روشن بماند." />}
-            <Switch on={emails} change={setEmails} label={<>ایمیل‌های روی <bdi dir="ltr">{domain(look.site?.url ?? "")}</bdi> هم عوض شوند</>} hint="فقط اگر صندوق ایمیل روی دامنهٔ قبلی واقعی نیست." />
+            <Switch on={emails} change={setEmails} label="نشانی‌های ایمیل هم به دامنهٔ تازه عوض شوند" hint={<>مثلاً <bdi dir="ltr">info@{mailbox(look.site?.url ?? "")}</bdi> در همه‌جای سایت می‌شود <bdi dir="ltr">info@{mailbox(form.url) || "example.com"}</bdi>. فقط وقتی روشن کنید که صندوق ایمیل را روی دامنهٔ تازه ساخته‌اید، وگرنه نامه‌ها گم می‌شوند. اگر مطمئن نیستید، خاموش بماند.</>} />
           </div>
           {found.tables.length > 0 && (
             <Notice kind="warn" title="این پایگاه داده اول خالی می‌شود">
@@ -371,7 +390,7 @@ function Prepare({ look, back, started }: { look: Look; back: () => void; starte
               <Switch on={drop} change={setDrop} label="همهٔ این جدول‌ها پاک شوند" />
             </Notice>
           )}
-          {error && <Notice kind="bad">{error}</Notice>}
+          {error && <Failure problem={error} from={source} />}
           <Button type="submit" busy={busy} disabled={found.tables.length > 0 && !drop}>{found.tables.length > 0 ? "خالی کن و جابه‌جایی را شروع کن" : "شروع جابه‌جایی"}</Button>
         </motion.form>
       )}
@@ -421,9 +440,10 @@ function Done({ report, setReport, startOver }: { report: Report; setReport: (re
   const loose = useRef<Report | null>(null);
   const [cleaned, setCleaned] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Problem | null>(null);
 
   useEffect(() => {
+    hide(report.url, report.from, domain(report.url), domain(report.from), ...report.hosts);
     report.pages.reduce(async (before, [title, url], i) => {
       await before; // One at a time: the first visit of a new site is heavy.
       let [status, text] = await visit(url, report.hosts);
@@ -447,13 +467,17 @@ function Done({ report, setReport, startOver }: { report: Report; setReport: (re
       sessionStorage.removeItem(secret);
       if (!left.length) window.setTimeout(() => location.assign(report.url), 1200);
     } catch (problem) {
-      setError((problem as Error).message);
+      setError(problemOf(problem, "پاک کردن فایل‌های نصب"));
     }
     setBusy(false);
   };
 
   const left = Object.entries(report.left);
   const lost = Object.entries(report.short);
+  const wrong = [
+    ...lost.map(([table, [want, have]]) => `${table}: ${have} از ${want} ردیف`),
+    ...pages.filter((page) => page.status === "bad").map((page) => `${page.title}: ${page.text}`),
+  ];
   return (
     <>
       <Ticket over={<Stamp />}>
@@ -467,7 +491,7 @@ function Done({ report, setReport, startOver }: { report: Report; setReport: (re
         </div>
         {cleaned === null ? <Button busy={busy} onClick={clean}><Icon name="trash" />پاک کن و سایت را باز کن</Button> : cleaned.length === 0 && <b className="kc-good"><Icon name="check" />پاک شد</b>}
       </section>
-      {error && <Notice kind="bad">{error}</Notice>}
+      {error && <Failure problem={error} from={source} />}
       {cleaned && cleaned.length > 0 && <Notice kind="bad" title="این فایل‌ها پاک نشدند؛ از پنل هاست پاکشان کنید"><ul className="kc-paths" dir="ltr">{cleaned.map((name) => <li key={name}>{name}</li>)}</ul></Notice>}
       {lost.length > 0 && (
         <Notice kind="bad" title="چند ردیف کامل نرسید">
@@ -480,6 +504,7 @@ function Done({ report, setReport, startOver }: { report: Report; setReport: (re
         <section className="kc-card">
           <h2>بازدید از سایت تازه</h2>
           <Tasks items={pages} />
+          {wrong.length > 0 && pages.every((page) => page.status !== "run") && <ReportCopy problem={{ text: wrong.join("\n"), code: 0, stage: STAGES.done }} from={source} />}
         </section>
         <section className="kc-card">
           <h2>کارهایی که با شماست</h2>

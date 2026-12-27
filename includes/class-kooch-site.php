@@ -214,6 +214,50 @@ class Kooch_Site {
 	}
 
 	/**
+	 * Orders the last package does not know, or knows only as unpaid. They never reach the new site by themselves, so
+	 * the owner gets their numbers.
+	 *
+	 * @param int $since When the database of that package began to be read; 0 when there is none.
+	 * @return array{since: int, made: array{count: int, list: string[][]}, paid: array{count: int, list: string[][]}}|null
+	 *         Null when there is nothing to compare. A list holds number and edit address of the first 50.
+	 */
+	public static function missed( int $since ): ?array {
+		if ( ! $since || ! function_exists( 'wc_get_orders' ) ) {
+			return null;
+		}
+		// The checkout block keeps an open cart as an order, too. Nobody has ordered it yet.
+		$states = array_values( array_diff( array_keys( wc_get_order_statuses() ), array( 'wc-checkout-draft' ) ) );
+		$find   = static function ( array $when ) use ( $states ): array {
+			$found = wc_get_orders(
+				$when + array(
+					'type'     => 'shop_order',
+					'status'   => $states,
+					'limit'    => 50,
+					'paginate' => true,
+					'orderby'  => 'date',
+					'order'    => 'ASC',
+				)
+			);
+			return array(
+				'count' => (int) $found->total,
+				'list'  => array_map( static fn( $order ): array => array( (string) $order->get_order_number(), (string) $order->get_edit_order_url() ), $found->orders ),
+			);
+		};
+		return array(
+			'since' => $since,
+			'made'  => $find( array( 'date_created' => '>=' . $since ) ),
+			// Ordered before, paid after: payment callbacks stay open while a site is closed. A month back is enough, and
+			// spares a big shop a search through all of its orders.
+			'paid'  => $find(
+				array(
+					'date_created' => ( $since - MONTH_IN_SECONDS ) . '...' . ( $since - 1 ),
+					'date_paid'    => '>=' . $since,
+				)
+			),
+		);
+	}
+
+	/**
 	 * Highest PHP version WordPress, the theme and the active plugins ask for.
 	 *
 	 * @return string
